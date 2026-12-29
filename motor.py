@@ -1,5 +1,5 @@
 import calendar
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 DIAS_SEMANA_ES = {
     0: "Lunes",
@@ -13,11 +13,11 @@ DIAS_SEMANA_ES = {
 
 
 def parsear_fecha(valor):
-    """Convierte texto DD/MM/AAAA o YYYY-MM-DD a objeto date."""
+    """Convierte texto DD/MM/AA, DD/MM/AAAA o YYYY-MM-DD a objeto date."""
     if isinstance(valor, date):
         return valor
     texto = str(valor).strip()
-    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"):
+    for fmt in ("%d/%m/%Y", "%d/%m/%y", "%Y-%m-%d", "%d-%m-%Y", "%d-%m-%y"):
         try:
             return datetime.strptime(texto, fmt).date()
         except ValueError:
@@ -92,16 +92,15 @@ def generar_grilla_turnos(mes, anio, feriados_set, config_turnos):
 def estado_guardia_en_fecha(modalidad, fecha_inicio_ciclo, fecha_objetivo):
     """
     Devuelve el estado del efectivo en una fecha dada:
-    - Para 24x48: 'G24' (entra 06:00 y sale 06:00 del día siguiente), 'FRANCO_1', 'FRANCO_2'
-    - Para 8x16: 'G8_1' (14-22 y 06-14 sig), 'G8_2' (22-06 sig), 'FRANCO_1'
-    - Para ADMIN_M (00): 'ADMIN_M'
-    - Para ADMIN_T (0): 'ADMIN_T'
+    - Para 24x48: 'G24', 'FRANCO_1', 'FRANCO_2'
+    - Para 8x16: 'G8_1', 'G8_2', 'FRANCO_1'
+    - Para ADMIN (ciclo rotativo de 14 días, iniciando un lunes de 00):
+        Días 0..3   (Lu-Ju sem 1): 'ADMIN_M' (00: 08:00 a 13:00)
+        Días 4..6   (Vi-Do sem 1): 'ADMIN_FRANCO'
+        Días 7..10  (Lu-Ju sem 2): 'ADMIN_T' (0: 18:00 a 22:00)
+        Días 11..13 (Vi-Do sem 2): 'ADMIN_TURNO' (2: mañana y tarde)
     """
     mod = str(modalidad).strip().upper()
-    if mod in ("ADMIN_M", "00"):
-        return "ADMIN_M"
-    if mod in ("ADMIN_T", "0"):
-        return "ADMIN_T"
 
     if not fecha_inicio_ciclo:
         return "SIN_CICLO"
@@ -125,6 +124,28 @@ def estado_guardia_en_fecha(modalidad, fecha_inicio_ciclo, fecha_objetivo):
             return "G8_2"
         else:
             return "FRANCO_1"
+
+    if mod in ("ADMIN", "ADMIN_M", "00"):
+        ciclo = delta % 14
+        if 0 <= ciclo <= 3:
+            return "ADMIN_M"
+        elif 4 <= ciclo <= 6:
+            return "ADMIN_FRANCO"
+        elif 7 <= ciclo <= 10:
+            return "ADMIN_T"
+        else:
+            return "ADMIN_TURNO"
+
+    if mod in ("ADMIN_T", "0"):
+        ciclo = (delta + 7) % 14
+        if 0 <= ciclo <= 3:
+            return "ADMIN_M"
+        elif 4 <= ciclo <= 6:
+            return "ADMIN_FRANCO"
+        elif 7 <= ciclo <= 10:
+            return "ADMIN_T"
+        else:
+            return "ADMIN_TURNO"
 
     return "DESCONOCIDO"
 
@@ -171,14 +192,19 @@ def evaluar_disponibilidad(efectivo, turno, bloqueos_dni, permitir_recorte_11hs=
     if estado == "G8_2":
         return False, False, "De guardia 8x16 (día 2)"
 
-    # Personal administrativo
+    # Personal administrativo rotativo (ciclo 14 días)
+    if estado == "ADMIN_FRANCO":
+        return True, False, "Admin de franco (Vi-Do)"
+
+    if estado == "ADMIN_TURNO":
+        return False, False, "Admin de turno mañana y tarde (Vi-Do)"
+
     if estado == "ADMIN_M":  # 00: 08:00 a 13:00
         if inicio_min >= 13 * 60:
             return True, False, "Admin mañana libre tarde/noche"
         return False, False, "Choca con horario oficina mañana (08:00-13:00)"
 
     if estado == "ADMIN_T":  # 0: 18:00 a 22:00
-        # Si el turno es nocturno (19:00-07:00), choca con 18:00-22:00
         if turno["inicio"] == "19:00" and turno["fin"] == "07:00":
             return False, False, "Choca con horario oficina tarde (18:00-22:00)"
         return True, False, "Admin tarde (verificar cruce)"
@@ -233,13 +259,11 @@ def asignar_mes(
                 candidatos_ideales.append(item)
 
         def ordenar_candidatos(lista):
-            # Primero ordenamos alfabéticamente según sentido A-Z o Z-A
             lista_ord = sorted(
                 lista,
                 key=lambda x: x[0]["nombre"].upper(),
                 reverse=reverse_alpha,
             )
-            # Luego orden estable por menor cantidad de servicios
             lista_ord.sort(key=lambda x: conteo[x[0]["dni"]])
             return lista_ord
 
