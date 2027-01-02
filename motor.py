@@ -55,13 +55,18 @@ def parsear_turnos(texto):
 def generar_grilla_turnos(mes, anio, feriados_set, config_turnos):
     """Genera todos los turnos vacíos del mes según tipo de día y feriados."""
     _, num_dias = calendar.monthrange(anio, mes)
+    fechas = [date(anio, mes, dia) for dia in range(1, num_dias + 1)]
+    return generar_grilla_fechas(fechas, feriados_set, config_turnos)
+
+
+def generar_grilla_fechas(fechas_lista, feriados_set, config_turnos):
+    """Genera los turnos vacíos únicamente para las fechas elegidas."""
     grilla = []
 
-    for dia in range(1, num_dias + 1):
-        fecha = date(anio, mes, dia)
-        wd = fecha.weekday()
+    for actual in sorted(set(fechas_lista)):
+        wd = actual.weekday()
 
-        if fecha in feriados_set:
+        if actual in feriados_set:
             tipo_dia = "FER"
             turnos_dia = config_turnos["FER"]
         elif wd == 5:
@@ -78,8 +83,8 @@ def generar_grilla_turnos(mes, anio, feriados_set, config_turnos):
             for _ in range(t["cantidad"]):
                 grilla.append(
                     {
-                        "fecha": fecha,
-                        "fecha_str": fecha.strftime("%d/%m/%Y"),
+                        "fecha": actual,
+                        "fecha_str": actual.strftime("%d/%m/%Y"),
                         "dia_nombre": DIAS_SEMANA_ES[wd],
                         "tipo_dia": tipo_dia,
                         "inicio": t["inicio"],
@@ -218,17 +223,28 @@ def asignar_mes(
     bloqueos,
     sentido_desempate="A-Z",
     permitir_recorte_11hs=True,
+    historial_previo=None,
 ):
     """
     Asigna cada turno priorizando:
-    1. Menor cantidad de servicios ya asignados en el mes
+    1. Menor cantidad de servicios ya asignados (incluye historial_previo)
     2. Descanso ideal antes que excepción
     3. Orden alfabético A-Z o Z-A
     """
     conteo = {p["dni"]: 0 for p in personal}
     asignados_por_fecha = {}  # dni -> set(date)
-    resultados = []
 
+    # Cargar días previos (ya diagramados en la planilla)
+    if historial_previo:
+        for r in historial_previo:
+            dni = str(r.get("DNI", "")).strip()
+            fecha = parsear_fecha(r.get("Fecha", ""))
+            nombre = str(r.get("Apellido y Nombre", "")).strip()
+            if dni and fecha and nombre != "SIN ASIGNAR":
+                conteo[dni] = conteo.get(dni, 0) + 1
+                asignados_por_fecha.setdefault(dni, set()).add(fecha)
+
+    resultados = []
     reverse_alpha = sentido_desempate == "Z-A"
 
     for turno in grilla_turnos:
