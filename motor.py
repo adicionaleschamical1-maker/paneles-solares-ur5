@@ -240,7 +240,7 @@ def asignar_mes(
             dni = str(r.get("DNI", "")).strip()
             fecha = parsear_fecha(r.get("Fecha", ""))
             nombre = str(r.get("Apellido y Nombre", "")).strip()
-            if dni and fecha and nombre != "SIN ASIGNAR":
+            if dni and fecha and nombre not in ("", "SIN ASIGNAR"):
                 conteo[dni] = conteo.get(dni, 0) + 1
                 asignados_por_fecha.setdefault(dni, set()).add(fecha)
 
@@ -284,7 +284,7 @@ def asignar_mes(
             return lista_ord
 
         elegido = None
-        obs = "SIN DISPONIBILIDAD"
+        obs = ""
 
         if candidatos_ideales:
             elegido, motivo = ordenar_candidatos(candidatos_ideales)[0]
@@ -313,6 +313,7 @@ def asignar_mes(
                 }
             )
         else:
+            # Deja los datos del efectivo y observación vacíos para carga manual
             resultados.append(
                 {
                     "Fecha": turno["fecha_str"],
@@ -322,10 +323,10 @@ def asignar_mes(
                     "Horario Inicio": turno["inicio"],
                     "Horario Fin": turno["fin"],
                     "DNI": "",
-                    "Apellido y Nombre": "SIN ASIGNAR",
+                    "Apellido y Nombre": "",
                     "Jerarquía": "",
-                    "Estado": "Vacante",
-                    "Observación": obs,
+                    "Estado": "Pendiente",
+                    "Observación": "",
                 }
             )
 
