@@ -526,7 +526,7 @@ with tab_simular:
         df = pd.DataFrame(resultados)
 
         total_turnos = len(df)
-        asignados = len(df[df["Apellido y Nombre"] != "SIN ASIGNAR"])
+        asignados = len(df[df["Apellido y Nombre"].str.strip() != ""])
         vacantes = total_turnos - asignados
         excepciones = len(df[df["Observación"].str.contains("EXCEPCIÓN", na=False)])
 
@@ -556,7 +556,7 @@ with tab_simular:
 
         if vacantes > 0:
             msg_warn(
-                f"Quedaron {vacantes} turno(s) sin asignar. Revisá la columna Observación."
+                f"Quedaron {vacantes} turno(s) sin asignar (con campos del efectivo vacíos y Estado 'Pendiente' para completar manualmente)."
             )
 
         st.dataframe(df, use_container_width=True, hide_index=True)
@@ -590,7 +590,7 @@ with tab_tarjeta:
     if "resultados" in st.session_state and st.session_state["resultados"]:
         resultados = st.session_state["resultados"]
         opciones = [
-            f"{r['Fecha']} ({r['Día']}) {r['Horario Inicio']}-{r['Horario Fin']} — {r['Apellido y Nombre']}"
+            f"{r['Fecha']} ({r['Día']}) {r['Horario Inicio']}-{r['Horario Fin']} — {r['Apellido y Nombre'] or 'SIN ASIGNAR'}"
             for r in resultados
         ]
         idx = st.selectbox(
