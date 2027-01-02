@@ -1,3 +1,5 @@
+import calendar
+from datetime import date
 import streamlit as st
 import pandas as pd
 import gspread
@@ -6,7 +8,7 @@ from google.oauth2.service_account import Credentials
 from motor import (
     parsear_fecha,
     parsear_turnos,
-    generar_grilla_turnos,
+    generar_grilla_fechas,
     asignar_mes,
 )
 from tarjetas import generar_tarjeta_png
@@ -404,6 +406,14 @@ def leer_bloqueos(sh):
     return bloqueos
 
 
+def leer_planilla_actual(sh):
+    try:
+        ws = sh.worksheet("Plantillas Paneles Ruta 38")
+        return ws.get_all_records()
+    except Exception:
+        return []
+
+
 # ==========================================
 # PANEL LATERAL DE CONFIGURACIÓN
 # ==========================================
@@ -411,6 +421,17 @@ with st.sidebar:
     st.markdown("### ⚙️ Panel de Configuración")
     mes = st.number_input("Mes", min_value=1, max_value=12, value=1)
     anio = st.number_input("Año", min_value=2026, max_value=2035, value=2027)
+
+    _, num_dias = calendar.monthrange(anio, mes)
+    dias_disponibles = list(range(1, num_dias + 1))
+    dias_elegidos = st.multiselect(
+        "Elegí los días a diagramar",
+        options=dias_disponibles,
+        default=[1],
+        format_func=lambda d: f"{d:02d}/{mes:02d}/{anio}",
+    )
+    fechas_elegidas = {date(anio, mes, d) for d in dias_elegidos}
+
     sentido = st.radio("Sentido de desempate", ["A-Z", "Z-A"], horizontal=True)
     permitir_11hs = st.checkbox(
         "Permitir descanso reducido (turnos 10:30 / 11:00)", value=True
@@ -449,32 +470,56 @@ config_turnos = {
 st.markdown(
     """
     <div class="welcome-card">
-        <div class="welcome-title">📋 Gestión mensual de turnos y tarjetas</div>
-        Configurá el mes, año, feriados y sentido de desempate en el panel lateral.
-        Luego generá la propuesta, revisá el resumen de asignación y descargá las tarjetas listas para WhatsApp.
+        <div class="welcome-title">📋 Gestión de turnos por días y tarjetas</div>
+        Elegí en el panel lateral el mes, año, feriados y exactamente los días que querés diagramar.
+        El sistema tiene en cuenta los días ya guardados en la planilla para mantener la rotación y los descansos.
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-tab_simular, tab_tarjeta = st.tabs(["📅 Simular y Guardar Mes", "📲 Tarjeta WhatsApp"])
+tab_simular, tab_tarjeta = st.tabs(["📅 Simular y Guardar Días", "📲 Tarjeta WhatsApp"])
 
 with tab_simular:
-    seccion("Generación de propuesta mensual", "🗓️")
-    if st.button("🚀 Generar propuesta del mes", key="btn_generar"):
-        try:
-            sh = conectar_sheet()
-            personal = leer_personal(sh)
-            bloqueos = leer_bloqueos(sh)
-            grilla = generar_grilla_turnos(mes, anio, feriados_set, config_turnos)
-            resultados, conteo = asignar_mes(
-                personal, grilla, bloqueos, sentido, permitir_11hs
-            )
-            st.session_state["resultados"] = resultados
-            st.session_state["conteo"] = conteo
-            msg_ok(f"Propuesta generada correctamente: {len(resultados)} turnos.")
-        except Exception as e:
-            msg_error(f"Error al leer Google Sheets: {e}")
+    seccion("Generación de propuesta para días elegidos", "🗓️")
+    if st.button("🚀 Generar propuesta para los días elegidos", key="btn_generar"):
+        if not fechas_elegidas:
+            msg_error("Seleccioná al menos un día en el panel lateral.")
+        else:
+            try:
+                sh = conectar_sheet()
+                personal = leer_personal(sh)
+                bloqueos = leer_bloqueos(sh)
+                planilla_actual = leer_planilla_actual(sh)
+
+                # Conservar todo lo ya guardado EXCEPTO los días elegidos ahora
+                historial_previo = [
+                    r
+                    for r in planilla_actual
+                    if parsear_fecha(r.get("Fecha", ""))
+                    and parsear_fecha(r.get("Fecha", "")) not in fechas_elegidas
+                ]
+
+                grilla = generar_grilla_fechas(
+                    fechas_elegidas, feriados_set, config_turnos
+                )
+                resultados, conteo = asignar_mes(
+                    personal,
+                    grilla,
+                    bloqueos,
+                    sentido,
+                    permitir_11hs,
+                    historial_previo=historial_previo,
+                )
+                st.session_state["resultados"] = resultados
+                st.session_state["historial_previo"] = historial_previo
+                st.session_state["conteo"] = conteo
+                msg_ok(
+                    f"Propuesta generada: {len(resultados)} turnos "
+                    f"(considerando {len(historial_previo)} registros previos)."
+                )
+            except Exception as e:
+                msg_error(f"Error al leer Google Sheets: {e}")
 
     if "resultados" in st.session_state:
         resultados = st.session_state["resultados"]
@@ -510,7 +555,9 @@ with tab_simular:
             )
 
         if vacantes > 0:
-            msg_warn(f"Quedaron {vacantes} turno(s) sin asignar. Revisá la columna Observación.")
+            msg_warn(
+                f"Quedaron {vacantes} turno(s) sin asignar. Revisá la columna Observación."
+            )
 
         st.dataframe(df, use_container_width=True, hide_index=True)
 
@@ -519,10 +566,22 @@ with tab_simular:
             try:
                 sh = conectar_sheet()
                 ws = sh.worksheet("Plantillas Paneles Ruta 38")
-                filas = [df.columns.tolist()] + df.astype(str).values.tolist()
+                previos = st.session_state.get("historial_previo", [])
+                combinado = previos + resultados
+
+                # Ordenar por fecha real y horario de inicio
+                combinado.sort(
+                    key=lambda r: (
+                        parsear_fecha(r.get("Fecha", "")) or date.min,
+                        str(r.get("Horario Inicio", "")),
+                    )
+                )
+
+                df_final = pd.DataFrame(combinado)
+                filas = [df_final.columns.tolist()] + df_final.astype(str).values.tolist()
                 ws.clear()
-                ws.update("A1", filas)
-                msg_ok("Planilla actualizada en Google Sheets.")
+                ws.update(values=filas, range_name="A1")
+                msg_ok(f"Planilla actualizada ({len(df_final)} turnos totales).")
             except Exception as e:
                 msg_error(f"No se pudo guardar: {e}")
 
@@ -549,6 +608,6 @@ with tab_tarjeta:
             mime="image/png",
         )
     else:
-        msg_info("Primero generá la propuesta del mes en la pestaña anterior.")
+        msg_info("Primero generá la propuesta de los días en la pestaña anterior.")
 
 footer()
