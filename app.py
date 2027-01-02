@@ -1,5 +1,5 @@
 import calendar
-from datetime import date
+from datetime import date, timedelta
 import streamlit as st
 import pandas as pd
 import gspread
@@ -473,6 +473,7 @@ st.markdown(
         <div class="welcome-title">📋 Gestión de turnos por días y tarjetas</div>
         Elegí en el panel lateral el mes, año, feriados y exactamente los días que querés diagramar.
         El sistema tiene en cuenta los días ya guardados en la planilla para mantener la rotación y los descansos.
+        Al guardar, los días intermedios no seleccionados quedarán en la planilla con los datos del efectivo vacíos y Estado "Pendiente".
     </div>
     """,
     unsafe_allow_html=True,
@@ -568,6 +569,46 @@ with tab_simular:
                 ws = sh.worksheet("Plantillas Paneles Ruta 38")
                 previos = st.session_state.get("historial_previo", [])
                 combinado = previos + resultados
+
+                # Identificar todas las fechas que ya tienen al menos una fila
+                fechas_presentes = {
+                    parsear_fecha(r.get("Fecha", ""))
+                    for r in combinado
+                    if parsear_fecha(r.get("Fecha", ""))
+                }
+
+                # Rellenar días intermedios faltantes (no seleccionados en la PWA)
+                # con los campos del efectivo vacíos y Estado "Pendiente"
+                if fechas_presentes:
+                    fecha_min = min(fechas_presentes)
+                    fecha_max = max(fechas_presentes)
+                    fechas_faltantes = []
+                    actual = fecha_min
+                    while actual <= fecha_max:
+                        if actual not in fechas_presentes:
+                            fechas_faltantes.append(actual)
+                        actual += timedelta(days=1)
+
+                    if fechas_faltantes:
+                        grilla_faltante = generar_grilla_fechas(
+                            fechas_faltantes, feriados_set, config_turnos
+                        )
+                        for t in grilla_faltante:
+                            combinado.append(
+                                {
+                                    "Fecha": t["fecha_str"],
+                                    "Día": t["dia_nombre"],
+                                    "Tipo Día": t["tipo_dia"],
+                                    "Lugar": "Paneles Solares Ruta 38",
+                                    "Horario Inicio": t["inicio"],
+                                    "Horario Fin": t["fin"],
+                                    "DNI": "",
+                                    "Apellido y Nombre": "",
+                                    "Jerarquía": "",
+                                    "Estado": "Pendiente",
+                                    "Observación": "",
+                                }
+                            )
 
                 # Ordenar por fecha real y horario de inicio
                 combinado.sort(
